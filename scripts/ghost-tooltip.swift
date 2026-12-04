@@ -182,6 +182,12 @@ func notify(_ n: Notice) -> NoticeChannel {
     run("/usr/bin/osascript", ["-e", "display notification \"\(esc)\" with title \"유령 툴팁\""])
     return .plain
 }
+/// "카카오톡" → "카카오톡을", "메모" → "메모를". 한글로 끝나지 않는 이름(KakaoTalk 등)은
+/// 끝소리를 알 수 없어 "KakaoTalk 앱을" 로 쓴다.
+func withObjectParticle(_ name: String) -> String {
+    guard let last = name.unicodeScalars.last, (0xAC00...0xD7A3).contains(last.value) else { return "\(name) 앱을" }
+    return (last.value - 0xAC00) % 28 == 0 ? "\(name)를" : "\(name)을"
+}
 func shellQuote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 func userNotice(_ c: Candidate) -> Notice {
     let name = displayName(c)
@@ -190,7 +196,7 @@ func userNotice(_ c: Candidate) -> Notice {
     let group = "ghost-tooltip-\(c.key)"
     guard terminalNotifierPath() != nil else { return Notice(body: plain, plainBody: plain, command: nil, group: group) }
     let cmd = "\(shellQuote(executableURL().path)) fix --yes --target-pid=\(c.pid) --target-window=\(c.window)"
-    return Notice(body: "\(head)\n이 알림을 누르면 \(name) 앱을 껐다 켭니다.", plainBody: plain, command: cmd, group: group)
+    return Notice(body: "\(head)\n이 알림을 누르면 \(withObjectParticle(name)) 껐다 켭니다.", plainBody: plain, command: cmd, group: group)
 }
 func terminalNotice(_ c: Candidate) -> Notice {
     let body = "\(displayName(c))의 툴팁이 화면에 남아 있습니다.\n터미널 앱이라 자동으로 지우지 않습니다."
@@ -244,9 +250,9 @@ func restartRemove(_ c: Candidate, reopen: Bool) -> Bool {
     for _ in 0..<12 {
         usleep(500_000)
         if !windowOnScreen(c.window) {
-            if reopen {
-                if let b = bundle { run("/usr/bin/open", [b.path]) } else { run("/usr/bin/open", ["-a", c.owner]) }
-            }
+            // 다시 켜는 것은 .app 일 때만이다. 앱이 아닌 실행 파일을 open 에 넘기면
+            // Terminal.app 이 새 창을 열어 그 파일을 돌린다.
+            if reopen, let b = bundle, b.pathExtension == "app" { run("/usr/bin/open", [b.path]) }
             return true
         }
     }
@@ -365,13 +371,16 @@ func watchOnce(actionPidFilter: Int32?) -> [Candidate] {
         }
         // 조용한 제거 — 같은 유령에는 QUIET_RETRY_SEC 마다 한 번
         if quietTried[c.key] == nil || now - (quietTried[c.key] ?? 0) >= QUIET_RETRY_SEC {
-            quietTried[c.key] = now
             switch quietRemove(c) {
             case .removed:
                 log("REMOVED-QUIET tier=\(tier.rawValue) \(c.logText)")
                 continue
-            case .stillThere: log("QUIET-FAILED tier=\(tier.rawValue) \(c.logText)")
-            case .noAccess:   log("QUIET-SKIPPED(no-access) tier=\(tier.rawValue) \(c.logText)")
+            case .stillThere:
+                quietTried[c.key] = now
+                log("QUIET-FAILED tier=\(tier.rawValue) \(c.logText)")
+            case .noAccess:
+                // 해 봤다고 적지 않는다 — 권한이 돌아오면 다음 검사에서 바로 해 본다. 기록은 유령마다 한 번.
+                if st.notified[c.key] == nil { log("QUIET-SKIPPED(no-access) tier=\(tier.rawValue) \(c.logText)") }
             }
         }
         guard st.notified[c.key] == nil else { continue }   // 마지막 조치는 유령마다 한 번
@@ -507,7 +516,7 @@ func cmdNotifyTest(check: Bool) -> Int32 {
 }
 
 // MARK: - test — 진짜 유령 툴팁으로 전 과정을 시험한다
-// 시험 동안 포인터가 두 번, 몇 초씩 저절로 움직인다(시험용 앱이 툴팁을 띄우려고 단추 위에 올린다).
+// 시험 동안 포인터가 세 번, 몇 초씩 저절로 움직인다(시험용 앱이 툴팁을 띄우려고 단추 위에 올린다).
 final class Fixture {
     let process: Process
     let pid: Int32
@@ -583,7 +592,7 @@ func cmdTest() -> Int32 {
         return (a, b)
     }
 
-    print("ghost-tooltip 시험 — 포인터가 두 번, 몇 초씩 저절로 움직입니다")
+    print("ghost-tooltip 시험 — 포인터가 세 번, 몇 초씩 저절로 움직입니다")
     guard CGPreflightPostEventAccess() else {
         print("  ✗ 이 터미널에 신호를 보낼 권한(손쉬운 사용)이 없어 진짜 유령 툴팁을 만들 수 없습니다")
         print("FAIL (0/0)"); return 1
@@ -622,8 +631,11 @@ func cmdTest() -> Int32 {
     step("알림 문구: 「…의 툴팁이 화면에 남아 있습니다.」",
          n1?.body.contains("의 툴팁이 화면에 남아 있습니다.") == true)
     if terminalNotifierPath() != nil {
-        step("알림 문구: 「이 알림을 누르면 … 앱을 껐다 켭니다.」",
-             n1?.body.contains("이 알림을 누르면") == true && n1?.body.contains("앱을 껐다 켭니다.") == true)
+        step("알림 문구: 「이 알림을 누르면 … 껐다 켭니다.」",
+             n1?.body.contains("이 알림을 누르면 ghost-lab 앱을 껐다 켭니다.") == true)
+        step("조사: 카카오톡을 · 메모를 · KakaoTalk 앱을",
+             withObjectParticle("카카오톡") == "카카오톡을" && withObjectParticle("메모") == "메모를"
+             && withObjectParticle("KakaoTalk") == "KakaoTalk 앱을")
         step("알림에 누르면 실행될 명령이 달림(그 앱 · 그 창만)",
              n1?.command?.contains("fix --yes --target-pid=\(fx2.pid) --target-window=\(g2.window)") == true)
     } else {
@@ -636,6 +648,23 @@ func cmdTest() -> Int32 {
          n1?.plainBody.contains("ghost-tooltip fix --target-pid=\(fx2.pid)") == true)
     step("같은 유령에 다시 알리지 않음", sentNotices.count == 1)
     step("기록에 건너뛴 이유가 남음", logText().contains("QUIET-SKIPPED(no-access)"))
+
+    // 권한이 돌아오면 30분을 기다리지 않고 다음 검사에서 바로 조용히 지운다
+    guard let (fx3, g3) = makeRealGhost(hold: 40) else {
+        step("세 번째 유령 툴팁 만들기", false)
+        return summary()
+    }
+    defer { fx3.stop() }
+    resetState()
+    setenv("GT_NO_POST", "1", 1)
+    _ = watchTwice(fx3.pid)
+    let stayed = windowOnScreen(g3.window) && sentNotices.count == 1
+    unsetenv("GT_NO_POST")
+    usleep(300_000)
+    _ = watchOnce(actionPidFilter: fx3.pid)
+    step("권한이 돌아오면 다음 검사에서 바로 조용히 지움(알림은 처음 한 번뿐)",
+         stayed && !windowOnScreen(g3.window) && processAlive(fx3.pid) && sentNotices.count == 1)
+    fx3.stop()
 
     unsetenv("GT_NO_POST")
     resetState()
@@ -656,15 +685,61 @@ func cmdTest() -> Int32 {
     forcedTier = nil
     fx2.stop()
 
-    // ── 모양만 비슷한 작은 창(층 101): 기록만 ────────────────────────────
     guard FileManager.default.isExecutableFile(atPath: simBin) else {
-        step("모양만 비슷한 창 시험 재료(bin/ghost-simulator)", false)
+        step("가짜 창 시험 재료(bin/ghost-simulator)", false)
         return summary()
     }
     let bounds = CGDisplayBounds(CGMainDisplayID())
     let mouse = mouseLocation()
     let tx = mouse.x < bounds.width / 2 ? bounds.width - 420 : 120
     let ty = mouse.y < bounds.height / 2 ? bounds.height - 220 : 140
+
+    // ── 신호가 통하지 않는 창, 이름으로 가려내는 터미널 앱 · 시스템 앱 ──────────
+    // 가짜 창을 표준 툴팁 층(103)에 띄운다. 키 신호에 반응하지 않으므로 "보냈는데 남는" 경우가 된다.
+    // 실행 파일 이름이 곧 소유 앱 이름이라, 이름을 바꿔 띄우면 종류를 이름으로 가려내는지 볼 수 있다.
+    func spawnFake(named name: String, level: Int, w: Int, h: Int) -> (Process, Candidate)? {
+        let dir = tmp + "/fake-\(name)"
+        try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let exe = dir + "/" + name
+        try? FileManager.default.copyItem(atPath: simBin, toPath: exe)
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: exe)
+        p.arguments = ["--x", String(Int(tx)), "--y", String(Int(ty)), "--w", String(w), "--h", String(h), "--level", String(level)]
+        p.standardOutput = FileHandle.nullDevice
+        do { try p.run() } catch { return nil }
+        for _ in 0..<16 {
+            if let c = listCandidates().first(where: { $0.pid == p.processIdentifier }) { return (p, c) }
+            usleep(500_000)
+        }
+        p.terminate()
+        return nil
+    }
+    if let (p, c) = spawnFake(named: "ghost-simulator", level: 103, w: 215, h: 19) {
+        resetState()
+        _ = watchTwice(p.processIdentifier)
+        step("신호를 보냈는데 남으면 알림으로 감(신호 1번 · 알림 1번 · 기록 QUIET-FAILED)",
+             quietSignalsSent == 1 && sentNotices.count == 1 && sentNotices.first?.command != nil
+             && windowOnScreen(c.window) && logText().contains("QUIET-FAILED"))
+        p.terminate(); p.waitUntilExit()
+    } else { step("신호가 통하지 않는 창 띄우기", false) }
+    if let (p, c) = spawnFake(named: "tmux", level: 103, w: 215, h: 19) {
+        resetState()
+        _ = watchTwice(p.processIdentifier)
+        step("이름으로 터미널 앱을 가려냄(신호 0번 · 알림 1번 · 누르는 동작 없음)",
+             classify(c) == .terminal && quietSignalsSent == 0 && sentNotices.count == 1
+             && sentNotices.first?.command == nil && windowOnScreen(c.window))
+        p.terminate(); p.waitUntilExit()
+    } else { step("터미널 앱 이름의 창 띄우기", false) }
+    if let (p, c) = spawnFake(named: "screencaptureui", level: 103, w: 215, h: 19) {
+        resetState()
+        _ = watchTwice(p.processIdentifier)
+        step("이름으로 시스템 앱을 가려냄(신호 1번 뒤 알림 없이 다시 켬)",
+             quietSignalsSent == 1 && sentNotices.isEmpty && !windowOnScreen(c.window) && !p.isRunning)
+        if p.isRunning { p.terminate() }
+        _ = c
+    } else { step("시스템 앱 이름의 창 띄우기", false) }
+
+    // ── 모양만 비슷한 작은 창(층 101): 기록만 ────────────────────────────
     let sim = Process()
     sim.executableURL = URL(fileURLWithPath: simBin)
     sim.arguments = ["--x", String(Int(tx)), "--y", String(Int(ty)), "--w", "180", "--h", "30", "--level", "101"]
@@ -685,6 +760,10 @@ func cmdTest() -> Int32 {
     step("모양만 비슷한 창: 다시 잡혀도 기록을 또 쓰지 않음", logText().components(separatedBy: "OBSERVED owner=ghost-simulator").count == 2)
     step("손으로 치는 fix 로는 지울 수 있음",
          fixCandidate(lk, force: nil, yes: true, interactive: false) == .removedRestart && !windowOnScreen(lk.window))
+    // 껐다 켜기가 앱이 아닌 실행 파일을 다시 열면 가짜 창과 터미널 창이 화면에 남는다
+    usleep(1_500_000)
+    let strays = listCandidates().filter { $0.owner.hasPrefix("ghost-") || $0.owner == "tmux" || $0.owner == "screencaptureui" }
+    step("시험이 화면에 창을 남기지 않음", strays.isEmpty)
     return summary()
 }
 

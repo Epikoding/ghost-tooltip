@@ -55,8 +55,9 @@ ghost-tooltip fix --quiet-only          # 조용한 제거만
 |---|---|
 | `TRACKED` | 포인터가 먼데 떠 있는 툴팁 창을 처음 봤다 |
 | `REMOVED-QUIET` | 조용한 제거로 사라졌다 |
+| `REMOVED-QUIET(manual)` / `REMOVED-RESTART(manual)` | 손으로 친 `fix`가 지웠다 |
 | `QUIET-FAILED` | 신호를 보냈지만 남아 있다 |
-| `QUIET-SKIPPED(no-access)` | 권한이 없어 신호를 보내지 못했다 |
+| `QUIET-SKIPPED(no-access)` | 권한이 없어 신호를 보내지 못했다. 권한이 돌아오면 다음 검사에서 바로 해 본다 |
 | `NOTIFIED` | 알림을 보냈다 |
 | `REMOVED-RESTART` / `RESTART-FAILED` | 소유 앱을 다시 켜서 사라졌다 / 그래도 남았다 |
 | `OBSERVED` | 모양만 비슷한 작은 창이 유령처럼 떠 있었다(건드리지 않음) |
@@ -71,7 +72,7 @@ ghost-tooltip fix --quiet-only          # 조용한 제거만
 bash scripts/ghost-tooltip.sh test      # 진짜 유령 툴팁을 만들어 전 과정을 시험한다
 ```
 
-시험은 `scripts/ghost-lab.swift`로 진짜 유령 툴팁(NSToolTipPanel)을 띄운다. 그러려고 포인터를 두 번, 몇 초씩 저절로 움직인다. 터미널에 손쉬운 사용 권한이 있어야 한다.
+시험은 `scripts/ghost-lab.swift`로 진짜 유령 툴팁(NSToolTipPanel)을 띄운다. 그러려고 포인터를 세 번, 몇 초씩 저절로 움직인다. 터미널에 손쉬운 사용 권한이 있어야 한다.
 
 | 파일 | 역할 |
 |---|---|
@@ -87,3 +88,6 @@ bash scripts/ghost-tooltip.sh test      # 진짜 유령 툴팁을 만들어 전 
 - 조용한 제거는 시험용 앱의 유령 툴팁과 KakaoTalk의 살아 있는 툴팁에서 확인했다(2026-12-04, macOS 26.5.1). 실제 앱의 유령 툴팁에서는 아직 확인하지 못했다.
 - 메뉴 막대 아이콘의 툴팁은 시험하지 못했다.
 - 신호를 받은 앱이 경고음을 낼 수 있다.
+- 알림 문구의 앱 이름은 맥이 알려 주는 이름이다. 한글 이름이면 "카카오톡을 껐다 켭니다", 그 밖의 이름이면 "KakaoTalk 앱을 껐다 켭니다"로 나간다.
+- 껐다 켤 때 다시 여는 것은 `.app`뿐이다. 앱이 아닌 실행 파일은 끄기만 한다.
+- 집중 모드처럼 맥이 배너를 누르고 있을 때는 알림이 화면에 뜨지 않고 알림 센터로만 간다.

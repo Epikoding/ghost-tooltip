@@ -63,6 +63,7 @@ ghost-tooltip.sh — 유령 툴팁을 찾아 없앤다 (개발용 입구)
   watch              검사 한 번
   test               진짜 유령 툴팁을 만들어 전 과정을 시험한다(포인터가 잠깐 움직인다)
   status             설치된 감시의 등록 · 권한 · 최근 기록
+  notify-test [--check]  시험 알림을 보낸다 / 눌렀는지 확인한다(앱은 건드리지 않는다)
   install            설치 자리에 넣고 10초 감시를 건다
   uninstall          감시를 걷어 낸다
 USAGE
