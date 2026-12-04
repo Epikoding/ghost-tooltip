@@ -1,52 +1,84 @@
----
-name: ghost-tooltip
-description: 맥 화면에 툴팁(도움말 태그)·파일명 상자가 고아로 남아 안 사라질 때 소유 프로세스를 특정해 제거한다. 트리거 - "유령 툴팁", "고스트 툴팁", "툴팁이 안 사라져", "툴팁 잔상", "tooltip stuck", "화면에 검은 상자가 계속 떠 있어", 재부팅해야 사라진다는 호소. scan으로 소유자·티어를 판정하고, 시스템 프로세스는 자동 재시작·사용자 앱은 확인 후 재시작·호스트(Orca/터미널)는 보호하며, 소멸 검증까지 보고한다.
----
+# ghost-tooltip
 
-# ghost-tooltip — 유령 툴팁 진단·해결
+맥 화면에 남아 사라지지 않는 툴팁(유령 툴팁)을 찾아 없앤다. 낱말은 [GLOSSARY.md](GLOSSARY.md)를 따른다.
 
-유령 툴팁 = 앱이 mouse-exit 이벤트를 놓쳐 닫지 못한 툴팁 창. 소유 앱을 재시작하면 반드시 사라진다(재부팅 불필요). 원리·실증 기록: `memory/mac_ghost_tooltip_fix.md`, 상세 스펙: 이 폴더 구조 참조.
+## 하는 일
 
-## 엔진 경로
+10초마다 화면을 검사한다. 같은 툴팁 창이 같은 자리에 두 번 연속 있고, 두 번 모두 포인터가 50pt 넘게 떨어져 있으면 유령 툴팁으로 본다.
 
-```
-ENGINE=~/.claude/skills/ghost-tooltip/scripts/ghost-tooltip.sh
-```
+1. **조용한 제거**를 먼저 한다. 소유 앱에만 "자판에 없는 키(0xFF)를 눌렀다 뗐다"는 신호를 보낸다. 포인터도, 앞에 있는 앱도 바뀌지 않는다. 사라지면 기록만 남기고 알리지 않는다.
+2. 사라지지 않으면 **알림을 한 번** 보낸다. 알림을 누르면 소유 앱만 껐다 켠다(재시작 제거). 같은 유령에는 다시 알리지 않는다.
 
-## Claude 처리 절차
+소유 앱의 종류에 따라 2번이 달라진다.
 
-1. **진단**: `$ENGINE scan --json` 실행. `candidates`가 비면 "유령 툴팁 후보 없음"으로 보고하고 종료.
-2. **티어별 조치** (후보마다):
-   - `allowlist` (Finder·Dock·screencaptureui 등 자동 재기동 무해) → 즉시 `$ENGINE fix --yes --target-window <window>` 실행.
-   - `user` (Chrome·Slack 등 사용자 앱) → **AskUserQuestion으로 확인 후** `$ENGINE fix --yes --target-pid <pid>`. Chrome이면 주소창 `chrome://restart`(세션 완전 보존)를 우선 안내.
-   - `host` (Orca·cmux·터미널 등 이 세션의 조상) → 자동 조치 금지. 해당 앱에서 다른 요소에 호버해 새 툴팁을 유도하거나 수동 재시작을 안내.
-3. **검증·보고**: fix 출력의 "제거 확인(재스캔에서 창 소멸)"을 확인해 보고. 실패 시(`창이 아직 남아 있음`) 로그아웃→로그인이 최후 수단임을 안내.
-4. **감시 제안**: `$ENGINE status`가 "미등록"이면 1분 주기 자동 감시(`$ENGINE install-watch`)를 제안. 감시는 연속 2회 스캔 유지+마우스 원거리일 때만 유령으로 확정하고, allowlist는 자동 제거+알림, 사용자 앱은 알림만 보낸다.
+| 소유 앱 | 조용한 제거가 실패했을 때 |
+|---|---|
+| 사용자 앱(KakaoTalk 등) | 알림 한 번. 누르면 그 앱만 껐다 켠다. |
+| 시스템 앱(Finder · Dock 등, 꺼도 맥이 되살리는 것) | 알림 없이 다시 켠다. 그것도 실패하면 알림 한 번. |
+| 터미널 앱(Ghostty · Terminal 등) | 신호도 보내지 않는다. 알림 한 번, 누르는 동작 없음. |
 
-## 폴백 (스크립트/빌드 실패 시)
+표준 툴팁 창(층 103)만 이렇게 다룬다. 앱이 직접 그린 말풍선처럼 모양만 비슷한 작은 창은 기록만 하고 건드리지 않는다. 손으로 치는 `scan` · `fix`로는 보이고 지울 수 있다.
 
-아래 최소 레시피를 scratchpad에 `.swift`로 저장해 `swift <파일>`로 실행하고, 소유자를 확인해 그 앱만 재시작(SIGTERM)한 뒤 재실행으로 소멸을 확인한다. Chrome 소유면 주소창 `chrome://restart`가 우선.
+## 설치
 
-```swift
-import CoreGraphics
-import Foundation
-let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-for w in list {
-    let layer = (w["kCGWindowLayer"] as? NSNumber)?.intValue ?? 0
-    guard (100...999).contains(layer) else { continue }
-    print(layer, w["kCGWindowOwnerPID"] ?? 0, w["kCGWindowOwnerName"] ?? "?", w["kCGWindowBounds"] ?? [:])
-}
+```bash
+brew install terminal-notifier          # 누를 수 있는 알림. 없으면 누르는 동작 없이 알림만 나간다
+bash scripts/ghost-tooltip.sh install   # 빌드 → 설치 자리에 복사 → 10초 감시 등록 → ghost-tooltip 명령 연결
 ```
 
-(원리·실증 상세는 이 맥의 auto-memory `mac_ghost_tooltip_fix.md`에 있으나 머신 로컬 파일이라 다른 맥에는 없을 수 있다 — 이 인라인 레시피가 정본.)
+- 설치 자리: `~/Library/Application Support/ghost-tooltip/` (`bin/ghost-tooltip`, `state/`)
+- 감시: launchd `com.dj.ghost-tooltip-watch`, 10초마다 `ghost-tooltip watch`
+- 명령: `~/.local/bin/ghost-tooltip`
 
-## 검증
+**권한을 한 번 켜야 한다.** 감시 프로그램이 처음 돌 때 맥이 권한 요청 창을 띄운다. 시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용에서 `ghost-tooltip`을 켠다. 켜기 전에는 조용한 제거를 건너뛰고 알림으로만 알린다. 다시 빌드해 설치하면 바이너리가 달라져 권한이 풀리므로, 설치한 뒤 `ghost-tooltip status`로 확인한다.
 
-- E2E: `$ENGINE test` — 가짜 유령창(툴팁 레이어 215×19)으로 탐지→user확인경로→host가드→watch휴리스틱→제거→소멸검증 전 과정, PASS/FAIL 출력.
-- 감시 상태: `$ENGINE status`, 로그 `state/watch.log`.
+## 쓰는 법
 
-## 주의
+```bash
+ghost-tooltip status                    # 감시 등록 · 권한 · 최근 기록
+ghost-tooltip scan                      # 툴팁처럼 떠 있는 창 나열
+ghost-tooltip fix --target-pid=<pid>    # 조용한 제거, 안 되면 물어본 뒤 앱을 껐다 켠다
+ghost-tooltip fix --quiet-only          # 조용한 제거만
+```
 
-- `bin/`(컴파일 산출물)·`state/`(감시 상태·로그)는 git 미추적 — 맥마다 최초 실행 시 자동 빌드된다.
-- 권한 불필요(창 목록·마우스 위치는 무권한 API). 알림만 최초 1회 허용 필요할 수 있음.
-- 자동 kill 판단 기준은 엔진 상수 `ALLOWLIST`/`HOST_NAMES`(`scripts/ghost-tooltip.swift`)에서 수정.
+`fix`에 대상을 주지 않으면 떠 있는 것 전부가 대상이다. 터미널 앱은 거부한다.
+
+## 기록
+
+`~/Library/Application Support/ghost-tooltip/state/watch.log`에 한 줄씩 남는다. 1MB를 넘으면 `watch.log.1`로 넘긴다.
+
+| 낱말 | 뜻 |
+|---|---|
+| `TRACKED` | 포인터가 먼데 떠 있는 툴팁 창을 처음 봤다 |
+| `REMOVED-QUIET` | 조용한 제거로 사라졌다 |
+| `QUIET-FAILED` | 신호를 보냈지만 남아 있다 |
+| `QUIET-SKIPPED(no-access)` | 권한이 없어 신호를 보내지 못했다 |
+| `NOTIFIED` | 알림을 보냈다 |
+| `REMOVED-RESTART` / `RESTART-FAILED` | 소유 앱을 다시 켜서 사라졌다 / 그래도 남았다 |
+| `OBSERVED` | 모양만 비슷한 작은 창이 유령처럼 떠 있었다(건드리지 않음) |
+| `ACCESS ok` / `ACCESS missing` | 감시 프로그램의 권한 상태가 바뀌었다 |
+
+줄마다 소유 앱 · 층 · 위치와 크기가 붙는다. 실제 앱의 유령 툴팁에 조용한 제거가 통하는지는 이 기록으로 확인한다.
+
+## 개발
+
+```bash
+bash scripts/ghost-tooltip.sh test      # 진짜 유령 툴팁을 만들어 전 과정을 시험한다
+```
+
+시험은 `scripts/ghost-lab.swift`로 진짜 유령 툴팁(NSToolTipPanel)을 띄운다. 그러려고 포인터를 두 번, 몇 초씩 저절로 움직인다. 터미널에 손쉬운 사용 권한이 있어야 한다.
+
+| 파일 | 역할 |
+|---|---|
+| `scripts/ghost-tooltip.swift` | 엔진: scan · fix · watch · status · test |
+| `scripts/ghost-lab.swift` | 진짜 유령 툴팁을 만드는 시험용 앱 |
+| `scripts/ghost-simulator.swift` | 모양만 비슷한 가짜 창을 띄우는 시험 재료 |
+| `scripts/ghost-tooltip.sh` | 빌드 · 설치 입구 |
+| `launchd/com.dj.ghost-tooltip-watch.plist.template` | 감시 등록 틀 |
+
+## 알아 둘 것
+
+- 유령 툴팁이 생기는 길 가운데 확인된 것은 하나다. 툴팁이 떠 있을 때 그 창이 닫히면 남는다. 다른 길은 모른다.
+- 조용한 제거는 시험용 앱의 유령 툴팁과 KakaoTalk의 살아 있는 툴팁에서 확인했다(2026-12-04, macOS 26.5.1). 실제 앱의 유령 툴팁에서는 아직 확인하지 못했다.
+- 메뉴 막대 아이콘의 툴팁은 시험하지 못했다.
+- 신호를 받은 앱이 경고음을 낼 수 있다.
