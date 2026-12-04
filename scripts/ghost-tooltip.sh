@@ -22,7 +22,7 @@ build() { # $1 = 이름. 소스가 바이너리보다 새로울 때만 컴파일
 }
 
 case "${1:-help}" in
-    scan|fix|watch)
+    scan|fix|watch|notify-test)
         build ghost-tooltip
         GT_SKILL_DIR="$REPO" exec "$BIN/ghost-tooltip" "$@"
         ;;

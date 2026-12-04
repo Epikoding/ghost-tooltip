@@ -5,6 +5,7 @@
 //                                     조용한 제거를 먼저 하고, 안 되면 재시작 제거를 한다
 //   watch                             검사 한 번(launchd 가 10초마다 부른다)
 //   status                            감시 등록 · 권한 · 최근 기록
+//   notify-test [--check]             시험 알림을 보낸다 / 눌렀는지 확인한다
 //   test                              진짜 유령 툴팁을 만들어 전 과정을 시험한다
 // 좌표계: CGWindowList 와 CGEvent 모두 왼쪽 위가 원점이라 그대로 비교한다.
 import AppKit
@@ -158,42 +159,46 @@ func run(_ path: String, _ args: [String], capture: Bool = false) -> (code: Int3
     p.waitUntilExit()
     return (p.terminationStatus, String(data: data, encoding: .utf8) ?? "")
 }
-struct Notice { let body: String; let command: String?; let group: String }
+// body 는 누를 수 있는 알림에, plainBody 는 누르는 동작을 붙일 수 없는 기본 알림에 쓴다.
+struct Notice { let body: String; let plainBody: String; let command: String?; let group: String }
+enum NoticeChannel { case clickable, plain, none }
 var sentNotices: [Notice] = []          // 시험이 들여다본다
 func terminalNotifierPath() -> String? {
     ["/opt/homebrew/bin/terminal-notifier", "/usr/local/bin/terminal-notifier"]
         .first { FileManager.default.isExecutableFile(atPath: $0) }
 }
-func notify(_ n: Notice) {
+@discardableResult
+func notify(_ n: Notice) -> NoticeChannel {
     sentNotices.append(n)
-    guard getenv("GT_NO_NOTIFY") == nil else { return }   // 시험 중에는 실제 알림을 보내지 않는다
+    guard getenv("GT_NO_NOTIFY") == nil else { return .none }   // 시험 중에는 실제 알림을 보내지 않는다
     if let tn = terminalNotifierPath() {
         var args = ["-title", "유령 툴팁", "-message", n.body, "-group", n.group]
         if let cmd = n.command { args += ["-execute", cmd] }
-        run(tn, args)
-    } else {
-        // 누르는 동작을 붙일 수 없는 기본 알림
-        let esc = n.body.replacingOccurrences(of: "\"", with: "'").replacingOccurrences(of: "\n", with: " ")
-        run("/usr/bin/osascript", ["-e", "display notification \"\(esc)\" with title \"유령 툴팁\""])
+        if run(tn, args).code == 0 { return .clickable }
+        // 맥의 알림 설정에서 terminal-notifier 가 꺼져 있으면 실패한다 — 조용히 넘기지 않고 기본 알림으로 보낸다
+        log("NOTIFIER-OFF terminal-notifier 알림이 꺼져 있음 — 시스템 설정 > 알림 > terminal-notifier")
     }
+    let esc = n.plainBody.replacingOccurrences(of: "\"", with: "'").replacingOccurrences(of: "\n", with: " ")
+    run("/usr/bin/osascript", ["-e", "display notification \"\(esc)\" with title \"유령 툴팁\""])
+    return .plain
 }
 func shellQuote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 func userNotice(_ c: Candidate) -> Notice {
     let name = displayName(c)
-    let canClick = terminalNotifierPath() != nil
+    let head = "\(name)의 툴팁이 화면에 남아 있습니다."
+    let plain = "\(head)\n터미널에서 ghost-tooltip fix --target-pid=\(c.pid) 를 치면 지웁니다."
+    let group = "ghost-tooltip-\(c.key)"
+    guard terminalNotifierPath() != nil else { return Notice(body: plain, plainBody: plain, command: nil, group: group) }
     let cmd = "\(shellQuote(executableURL().path)) fix --yes --target-pid=\(c.pid) --target-window=\(c.window)"
-    let tail = canClick ? "이 알림을 누르면 \(name) 앱을 껐다 켭니다."
-                        : "터미널에서 ghost-tooltip fix --target-pid=\(c.pid) 를 치면 지웁니다."
-    return Notice(body: "\(name)의 툴팁이 화면에 남아 있습니다.\n\(tail)",
-                  command: canClick ? cmd : nil, group: "ghost-tooltip-\(c.key)")
+    return Notice(body: "\(head)\n이 알림을 누르면 \(name) 앱을 껐다 켭니다.", plainBody: plain, command: cmd, group: group)
 }
 func terminalNotice(_ c: Candidate) -> Notice {
-    Notice(body: "\(displayName(c))의 툴팁이 화면에 남아 있습니다.\n터미널 앱이라 자동으로 지우지 않습니다.",
-           command: nil, group: "ghost-tooltip-\(c.key)")
+    let body = "\(displayName(c))의 툴팁이 화면에 남아 있습니다.\n터미널 앱이라 자동으로 지우지 않습니다."
+    return Notice(body: body, plainBody: body, command: nil, group: "ghost-tooltip-\(c.key)")
 }
 func systemFailNotice(_ c: Candidate) -> Notice {
-    Notice(body: "\(displayName(c))의 툴팁을 지우지 못했습니다.\n로그아웃했다가 다시 들어오면 사라집니다.",
-           command: nil, group: "ghost-tooltip-\(c.key)")
+    let body = "\(displayName(c))의 툴팁을 지우지 못했습니다.\n로그아웃했다가 다시 들어오면 사라집니다."
+    return Notice(body: body, plainBody: body, command: nil, group: "ghost-tooltip-\(c.key)")
 }
 func log(_ line: String) {
     let ts = ISO8601DateFormatter().string(from: Date())
@@ -463,13 +468,42 @@ func cmdStatus() -> Int32 {
     case .some(false): print("조용한 제거 권한(감시 프로그램): 없음 — 시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용에서 ghost-tooltip 을 켠다. 켜기 전에는 알림으로만 알린다.")
     case .none:        print("조용한 제거 권한(감시 프로그램): 아직 모름(감시가 한 번도 돌지 않았다)")
     }
-    print("누를 수 있는 알림: \(terminalNotifierPath() ?? "없음 — brew install terminal-notifier (없으면 누르는 동작 없이 알림만 나간다)")")
+    print("누를 수 있는 알림 도구: \(terminalNotifierPath() ?? "없음 — brew install terminal-notifier (없으면 누르는 동작 없이 알림만 나간다)")")
+    print("  실제로 뜨는지는 ghost-tooltip notify-test 로 본다(맥의 알림 설정에서 꺼져 있으면 기본 알림으로 나간다)")
     print("설치 자리: \(installDir().path)")
     print("--- 최근 기록 ---")
     let logURL = stateDir().appendingPathComponent("watch.log")
     let lines = ((try? String(contentsOf: logURL, encoding: .utf8)) ?? "").split(separator: "\n").suffix(8)
     print(lines.isEmpty ? "(기록 없음)" : lines.joined(separator: "\n"))
     return 0
+}
+
+/// 알림이 실제로 뜨고 눌리는지 손으로 확인하는 길. 앱은 건드리지 않는다.
+func cmdNotifyTest(check: Bool) -> Int32 {
+    let marker = stateDir().appendingPathComponent("notify-clicked")
+    if check {
+        guard let a = try? FileManager.default.attributesOfItem(atPath: marker.path),
+              let d = a[.modificationDate] as? Date else {
+            print("시험 알림을 누른 기록이 없습니다."); return 1
+        }
+        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd HH:mm:ss"
+        print("시험 알림을 누른 기록이 있습니다: \(f.string(from: d))")
+        return 0
+    }
+    let n = Notice(body: "시험 알림입니다.\n이 알림을 누르면 누른 기록만 남습니다(앱은 건드리지 않습니다).",
+                   plainBody: "시험 알림입니다. 누를 수 있는 알림이 꺼져 있어 기본 알림으로 보냈습니다.",
+                   command: "/usr/bin/touch \(shellQuote(marker.path))", group: "ghost-tooltip-selftest")
+    switch notify(n) {
+    case .clickable:
+        print("누를 수 있는 알림으로 보냈습니다. 눌러 본 뒤 ghost-tooltip notify-test --check 로 확인합니다.")
+        return 0
+    case .plain:
+        print("기본 알림으로 보냈습니다(누르는 동작 없음).")
+        print("terminal-notifier 가 없거나 맥의 알림 설정에서 꺼져 있습니다 — 시스템 설정 > 알림 > terminal-notifier 에서 알림 허용을 켭니다.")
+        return 1
+    case .none:
+        print("GT_NO_NOTIFY 가 켜져 있어 보내지 않았습니다."); return 1
+    }
 }
 
 // MARK: - test — 진짜 유령 툴팁으로 전 과정을 시험한다
@@ -598,6 +632,8 @@ func cmdTest() -> Int32 {
     _ = watchOnce(actionPidFilter: fx2.pid)
     usleep(300_000)
     _ = watchOnce(actionPidFilter: fx2.pid)
+    step("누를 수 없을 때 쓸 문구에는 손으로 칠 명령이 적힘",
+         n1?.plainBody.contains("ghost-tooltip fix --target-pid=\(fx2.pid)") == true)
     step("같은 유령에 다시 알리지 않음", sentNotices.count == 1)
     step("기록에 건너뛴 이유가 남음", logText().contains("QUIET-SKIPPED(no-access)"))
 
@@ -656,7 +692,7 @@ func cmdTest() -> Int32 {
 var args = Array(CommandLine.arguments.dropFirst())
 let cmd = args.first ?? "help"
 args = Array(args.dropFirst())
-var flagJson = false, flagYes = false, flagQuietOnly = false
+var flagJson = false, flagYes = false, flagQuietOnly = false, flagCheck = false
 var force: Tier? = nil
 var targetPid: Int32? = nil, targetWindow: Int? = nil
 // `--이름=값` 과 `--이름 값` 을 모두 받는다. 값이 빠진 --target-* 는 "전부"로 넓어지지 않게 오류로 끝낸다.
@@ -676,6 +712,7 @@ while i < args.count {
     if a == "--json" { flagJson = true }
     else if a == "--yes" { flagYes = true }
     else if a == "--quiet-only" { flagQuietOnly = true }
+    else if a == "--check" { flagCheck = true }
     else if let v = value("--force-tier") {
         guard let t = Tier(flag: v) else { print("--force-tier 는 system · user · terminal 가운데 하나"); exit(2) }
         force = t
@@ -697,6 +734,7 @@ case "scan":   exit(cmdScan(json: flagJson))
 case "fix":    exit(cmdFix(yes: flagYes, force: force, targetPid: targetPid, targetWindow: targetWindow, quietOnly: flagQuietOnly))
 case "watch":  watchOnce(actionPidFilter: nil); exit(0)
 case "status": exit(cmdStatus())
+case "notify-test": exit(cmdNotifyTest(check: flagCheck))
 case "test":   exit(cmdTest())
 default:
     print("""
@@ -706,6 +744,7 @@ default:
                          조용한 제거(앱을 끄지 않음)를 먼저 하고, 안 되면 앱을 껐다 켠다
       watch              검사 한 번 (설치하면 10초마다 저절로 돈다)
       status             감시 등록 · 권한 · 최근 기록
+      notify-test [--check]  시험 알림을 보낸다 / 눌렀는지 확인한다(앱은 건드리지 않는다)
       test               진짜 유령 툴팁을 만들어 전 과정을 시험한다(포인터가 잠깐 움직인다)
     """)
     exit(cmd == "help" ? 0 : 2)

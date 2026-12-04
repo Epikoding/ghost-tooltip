@@ -32,10 +32,14 @@ bash scripts/ghost-tooltip.sh install   # 빌드 → 설치 자리에 복사 →
 
 **권한을 한 번 켜야 한다.** 감시 프로그램이 처음 돌 때 맥이 권한 요청 창을 띄운다. 시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용에서 `ghost-tooltip`을 켠다. 켜기 전에는 조용한 제거를 건너뛰고 알림으로만 알린다. 다시 빌드해 설치하면 바이너리가 달라져 권한이 풀리므로, 설치한 뒤 `ghost-tooltip status`로 확인한다.
 
+**알림도 한 번 허용해야 한다.** `terminal-notifier`가 처음 알림을 보낼 때 맥이 허용할지 묻는다. 허용하지 않았으면 시스템 설정 > 알림 > terminal-notifier에서 켠다. 꺼져 있으면 누르는 동작이 없는 기본 알림으로 나가고, 문구에 손으로 칠 명령이 적힌다. `ghost-tooltip notify-test`로 확인한다.
+
 ## 쓰는 법
 
 ```bash
 ghost-tooltip status                    # 감시 등록 · 권한 · 최근 기록
+ghost-tooltip notify-test               # 시험 알림을 보낸다(누르면 누른 기록만 남는다)
+ghost-tooltip notify-test --check       # 시험 알림을 눌렀는지 확인한다
 ghost-tooltip scan                      # 툴팁처럼 떠 있는 창 나열
 ghost-tooltip fix --target-pid=<pid>    # 조용한 제거, 안 되면 물어본 뒤 앱을 껐다 켠다
 ghost-tooltip fix --quiet-only          # 조용한 제거만
@@ -57,6 +61,7 @@ ghost-tooltip fix --quiet-only          # 조용한 제거만
 | `REMOVED-RESTART` / `RESTART-FAILED` | 소유 앱을 다시 켜서 사라졌다 / 그래도 남았다 |
 | `OBSERVED` | 모양만 비슷한 작은 창이 유령처럼 떠 있었다(건드리지 않음) |
 | `ACCESS ok` / `ACCESS missing` | 감시 프로그램의 권한 상태가 바뀌었다 |
+| `NOTIFIER-OFF` | 누를 수 있는 알림이 꺼져 있어 기본 알림으로 보냈다 |
 
 줄마다 소유 앱 · 층 · 위치와 크기가 붙는다. 실제 앱의 유령 툴팁에 조용한 제거가 통하는지는 이 기록으로 확인한다.
 
