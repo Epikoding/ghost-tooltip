@@ -19,9 +19,18 @@
 
 표준 툴팁 창(층 103)만 이렇게 다룬다. 앱이 직접 그린 말풍선처럼 모양만 비슷한 작은 창은 기록만 하고 건드리지 않는다. 손으로 치는 `scan` · `fix`로는 보이고 지울 수 있다.
 
+## 필요한 것
+
+- macOS. macOS 26.5.1(Apple 실리콘)에서만 확인했다. 다른 버전에서는 툴팁 창의 층이 다를 수 있다.
+- Swift 컴파일러(`/usr/bin/swiftc`). Xcode 명령줄 도구에 들어 있다. 없으면 `xcode-select --install`로 설치한다.
+- `terminal-notifier`는 없어도 된다. 없으면 알림을 눌러도 아무 일도 일어나지 않는다.
+- `~/.local/bin`이 터미널의 PATH에 있어야 `ghost-tooltip` 명령을 이름만으로 부를 수 있다. 없으면 `~/Library/Application Support/ghost-tooltip/bin/ghost-tooltip`을 직접 부른다.
+
 ## 설치
 
 ```bash
+git clone https://github.com/Epikoding/ghost-tooltip.git
+cd ghost-tooltip
 brew install terminal-notifier          # 누를 수 있는 알림. 없으면 누르는 동작 없이 알림만 나간다
 bash scripts/ghost-tooltip.sh install   # 빌드 → 설치 자리에 복사 → 10초 감시 등록 → ghost-tooltip 명령 연결
 ```
@@ -46,6 +55,14 @@ ghost-tooltip fix --quiet-only          # 조용한 제거만
 ```
 
 `fix`에 대상을 주지 않으면 떠 있는 것 전부가 대상이다. 터미널 앱은 거부한다.
+
+## 지우기
+
+```bash
+bash scripts/ghost-tooltip.sh uninstall
+```
+
+감시를 멈추고 감시 등록 파일과 `ghost-tooltip` 명령 링크를 지운다. 프로그램과 기록이 든 `~/Library/Application Support/ghost-tooltip/`은 남기므로 필요 없으면 직접 지운다. 시스템 설정 > 개인정보 보호 및 보안 > 손쉬운 사용의 `ghost-tooltip`도 목록에서 뺀다.
 
 ## 기록
 
