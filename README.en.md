@@ -2,7 +2,7 @@
 
 [한국어](README.md) | English
 
-A macOS tool that finds tooltips stuck on screen after the pointer has left (ghost tooltips) and removes them, usually without quitting the app that owns them.
+A macOS tool that finds tooltips stuck on screen after the pointer has left (ghost tooltips) and removes them. It first tries to do this without quitting the app that owns them.
 
 The notifications and command output are in Korean. Log lines use English keywords, listed under [Log](#log).
 
