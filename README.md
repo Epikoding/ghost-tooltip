@@ -1,5 +1,7 @@
 # ghost-tooltip
 
+한국어 | [English](README.en.md)
+
 맥 화면에 남아서 사라지지 않는 툴팁(유령 툴팁)을 찾아 제거합니다. 용어는 [GLOSSARY.md](GLOSSARY.md)를 따릅니다.
 
 ## 하는 일
